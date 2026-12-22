@@ -1,0 +1,1 @@
+export default function Page() { return <div className="mx-auto max-w-sm px-4 py-20 text-center"><h1 className="text-xl font-semibold">Open the link from your email</h1><p className="mt-2 text-muted-foreground">Your secure portal opens from the most recent email your accounting firm sent you.</p></div>; }
