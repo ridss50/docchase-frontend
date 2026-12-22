@@ -1,3 +1,4 @@
+import { MAX_FILE_SIZE_MB } from '@docchase/shared';
 import type { ApiErrorBody } from '@docchase/types';
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000/api/v1';
@@ -15,9 +16,26 @@ export const buildUrl = (path: string, params: Params = {}): string => {
   const s = q.toString();
   return `${API_URL}${path}${s ? `${path.includes('?') ? '&' : '?'}${s}` : ''}`;
 };
-const toError = async (res: Response): Promise<ApiError> => {
-  const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
-  return new ApiError(res.status, body?.error.code ?? 'HTTP_ERROR', body?.error.message ?? 'The server could not complete this request', body?.error.details);
+/**
+ * Used only when the response carries no DocChase error body, which happens when the request
+ * never reached the API: the Next.js proxy timed out, or the host was starting up or overloaded.
+ */
+const fallbackMessage = (status: number, fallback: string): string => {
+  if (status === 401) return 'Your session has ended. Sign in again to continue.';
+  if (status === 403) return 'You do not have permission to do this.';
+  if (status === 404) return 'This file or page is no longer available.';
+  if (status === 413) return `This file is too large. The limit is ${MAX_FILE_SIZE_MB} MB.`;
+  if (status === 502 || status === 503 || status === 504 || status === 500) return 'The server is temporarily unavailable. Wait a moment and try again.';
+  return fallback;
+};
+const fromBody = (status: number, body: ApiErrorBody | null, fallback: string): ApiError =>
+  new ApiError(status, body?.error?.code ?? 'HTTP_ERROR', body?.error?.message ?? fallbackMessage(status, fallback), body?.error?.details);
+const toError = async (res: Response): Promise<ApiError> => fromBody(res.status, (await res.json().catch(() => null)) as ApiErrorBody | null, 'The server could not complete this request');
+/** Reads the RFC 6266 filename, preferring the UTF-8 form so the original name survives. */
+export const filenameFrom = (header: string): string | undefined => {
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(header)?.[1];
+  if (encoded) { try { return decodeURIComponent(encoded.trim()); } catch { /* fall back to the plain name */ } }
+  return /filename="([^"]+)"/i.exec(header)?.[1] ?? /filename=([^;]+)/i.exec(header)?.[1]?.trim();
 };
 const request = async (path: string, init: RequestInit = {}, params?: Params): Promise<Response> => {
   let res: Response;
@@ -41,10 +59,9 @@ export const api = {
   download: async (path: string, options: { params?: Params; body?: unknown; fallbackName?: string } = {}): Promise<void> => {
     const res = await request(path, options.body ? { method: 'POST', body: JSON.stringify(options.body) } : {}, options.params);
     const header = res.headers.get('Content-Disposition') ?? '';
-    const name = /filename\*=UTF-8''([^;]+)/.exec(header)?.[1];
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement('a');
-    a.href = url; a.download = name ? decodeURIComponent(name) : (options.fallbackName ?? 'download'); a.click();
+    a.href = url; a.download = filenameFrom(header) ?? options.fallbackName ?? 'download'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
   /** XHR instead of fetch because only XHR reports upload progress. */
@@ -57,11 +74,12 @@ export const api = {
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
     xhr.onload = () => {
       let body: unknown; try { body = JSON.parse(xhr.responseText || 'null'); } catch { body = null; }
-      if (xhr.status < 300) { resolve(body as T); return; }
-      const e = (body as ApiErrorBody | null)?.error;
-      reject(new ApiError(xhr.status, e?.code ?? 'HTTP_ERROR', e?.message ?? 'Upload failed'));
+      if (xhr.status >= 200 && xhr.status < 300) { resolve(body as T); return; }
+      reject(fromBody(xhr.status, body as ApiErrorBody | null, 'The upload failed. Try again.'));
     };
     xhr.onerror = () => reject(new ApiError(0, 'OFFLINE', 'The upload was interrupted. Check your connection and try again.'));
+    xhr.ontimeout = xhr.onerror;
+    xhr.onabort = () => reject(new ApiError(0, 'ABORTED', 'The upload was cancelled.'));
     xhr.send(form);
   }),
 };

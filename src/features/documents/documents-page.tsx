@@ -21,6 +21,7 @@ import { useCategories, useClientOptions } from '@/hooks/use-options';
 import { useSession } from '@/hooks/use-session';
 import { useUrlState } from '@/hooks/use-url-state';
 import { api } from '@/lib/api';
+import { saveFile } from '@/lib/files';
 import { ago, bytes, dayOf, formatPeriod, label, plural, toIso } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { UploadDialog } from './upload-dialog';
@@ -41,7 +42,7 @@ export function DocumentsBrowser({ clientId }: { clientId?: string }) {
   const zip = useAction(() => api.download('/documents/zip', { body: { ids: selected } }), { onSuccess: () => setSelected([]) });
   const menu = (d: DocumentRow) => (
     <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={`Actions for ${d.displayName}`}><MoreHorizontal /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
-      <DropdownMenuItem onSelect={() => router.push(`/review/${d.id}`)}>Open</DropdownMenuItem><DropdownMenuItem onSelect={() => void api.download(`/documents/${d.id}/file`, { params: { download: 'true' } })}>Download</DropdownMenuItem>
+      <DropdownMenuItem onSelect={() => router.push(`/review/${d.id}`)}>Open</DropdownMenuItem><DropdownMenuItem onSelect={() => void saveFile(`/documents/${d.id}/file`, { params: { download: 'true' }, fallbackName: d.originalFilename })}>Download</DropdownMenuItem>
       {can('documents.manage') && <>{view !== 'trash' && <DropdownMenuItem onSelect={() => { setRename(d); setName(d.displayName); }}>Rename</DropdownMenuItem>}<DropdownMenuSeparator /><DropdownMenuItem variant={view === 'trash' ? 'default' : 'destructive'} onSelect={() => one.mutate({ row: d, trash: view !== 'trash' })}>{view === 'trash' ? 'Restore' : 'Move to trash'}</DropdownMenuItem></>}
     </DropdownMenuContent></DropdownMenu>
   );

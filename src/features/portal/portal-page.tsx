@@ -14,26 +14,31 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea';
 import { useAction } from '@/hooks/use-api';
 import { api, buildUrl, setCsrf, type ApiError } from '@/lib/api';
+import { canRetry, checkFile, saveFile } from '@/lib/files';
 import { bytes, dateTime, formatDate, formatPeriod, plural, setDateFormat } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 type Doc = Omit<ItemDocument, 'validationStatus'>;
-interface Pending { key: number; name: string; percent: number; error?: string }
+interface Pending { key: number; name: string; percent: number; error?: string | undefined; retry?: (() => void) | undefined }
 const STATUS: Record<PortalItem['status'], [string, 'neutral' | 'info' | 'warning' | 'success' | 'danger']> = { pending: ['Needed', 'neutral'], uploaded: ['Ready to submit', 'info'], under_review: ['Being reviewed', 'warning'], approved: ['Accepted', 'success'], rejected: ['Needs replacing', 'danger'], not_applicable: ['Not needed', 'neutral'] };
 let uploadKey = 0;
 
 function ItemCard({ item, open, onPreview, onUnavailable }: { item: PortalItem; open: boolean; onPreview: (d: Doc) => void; onUnavailable: (i: PortalItem) => void }) {
   const client = useQueryClient(); const [pending, setPending] = useState<Pending[]>([]); const camera = useRef<HTMLInputElement>(null); const replaceRef = useRef<HTMLInputElement>(null); const replaceId = useRef<string | undefined>(undefined);
   const patch = (key: number, p: Partial<Pending>): void => setPending((l) => l.map((x) => (x.key === key ? { ...x, ...p } : x)));
-  const send = async (files: File[], replace?: string): Promise<void> => {
-    for (const file of files) {
-      const key = ++uploadKey; setPending((l) => [...l, { key, name: file.name, percent: 0 }]);
-      try {
-        if (file.size > item.maxFileSizeMb * 1048576) throw new Error(`This file is ${bytes(file.size)}. The limit is ${item.maxFileSizeMb} MB.`);
-        await api.upload(`/portal/items/${item.id}/upload`, file, { replaceDocumentId: replace }, (percent) => patch(key, { percent }));
-        setPending((l) => l.filter((x) => x.key !== key)); await client.invalidateQueries({ queryKey: ['portal'] });
-      } catch (e) { patch(key, { error: (e as Error).message }); }
+  const sendOne = async (file: File, replace: string | undefined, key: number): Promise<void> => {
+    try {
+      const invalid = checkFile(file, { formats: item.acceptedFormats, maxMb: item.maxFileSizeMb }); if (invalid) throw new Error(invalid);
+      await api.upload(`/portal/items/${item.id}/upload`, file, { replaceDocumentId: replace }, (percent) => patch(key, { percent }));
+      setPending((l) => l.filter((x) => x.key !== key)); await client.invalidateQueries({ queryKey: ['portal'] });
+    } catch (e) {
+      // A dropped connection or a busy server is worth another try; a rejected file is not.
+      const retry = canRetry(e) ? () => { patch(key, { percent: 0, error: undefined, retry: undefined }); void sendOne(file, replace, key); } : undefined;
+      patch(key, { error: (e as Error).message, retry });
     }
+  };
+  const send = async (files: File[], replace?: string): Promise<void> => {
+    for (const file of files) { const key = ++uploadKey; setPending((l) => [...l, { key, name: file.name, percent: 0 }]); await sendOne(file, replace, key); }
   };
   const accept = item.acceptedFormats.map((f) => `.${f}`).join(','); const photos = item.acceptedFormats.some((f) => ['jpg', 'jpeg', 'png'].includes(f));
   const canAdd = open && item.status !== 'not_applicable' && item.status !== 'approved' && (item.allowMultiple || !item.documents.length || item.status === 'rejected');
@@ -45,14 +50,14 @@ function ItemCard({ item, open, onPreview, onUnavailable }: { item: PortalItem; 
       <input {...drop.getInputProps({ accept })} aria-label={`Upload ${item.name}`} /><input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { void send([...(e.target.files ?? [])]); e.target.value = ''; }} /><input ref={replaceRef} type="file" accept={accept} hidden onChange={(e) => { void send([...(e.target.files ?? [])], replaceId.current); e.target.value = ''; }} />
       <div className="flex items-start justify-between gap-3"><div className="min-w-0"><h3 className="text-base font-semibold">{item.name}{!item.isRequired && <span className="font-normal text-muted-foreground"> (optional)</span>}</h3>{item.description && <p className="mt-0.5 text-muted-foreground">{item.description}</p>}{item.instructions && <p className="mt-1 whitespace-pre-line">{item.instructions}</p>}</div><Tag tone={tone} className="mt-0.5">{item.status === 'approved' && <CheckCircle2 className="size-3" />}{text}</Tag></div>
       {item.expectedPeriodStart && item.status !== 'approved' && <p className="mt-1 text-muted-foreground">For {formatPeriod(item.expectedPeriodStart, item.expectedPeriodEnd)}{item.minFiles > 1 && `, at least ${item.minFiles} files (${files} so far)`}</p>}
-      {item.exampleFilename && open && <button type="button" className="mt-1.5 inline-flex items-center gap-1 font-medium text-link hover:underline" onClick={() => void api.download(`/portal/items/${item.id}/example`)}><Paperclip className="size-3.5" />See an example</button>}
+      {item.exampleFilename && open && <button type="button" className="mt-1.5 inline-flex items-center gap-1 font-medium text-link hover:underline" onClick={() => void saveFile(`/portal/items/${item.id}/example`)}><Paperclip className="size-3.5" />See an example</button>}
       {files > 0 && <ul className="mt-3 space-y-2">{item.documents.map((d) => (
         <li key={d.id} className="rounded-md border bg-background">
           <div className="flex items-center gap-2 px-3 py-2"><FileText className="size-4 shrink-0 text-muted-foreground" /><button type="button" className="min-w-0 flex-1 truncate text-left font-medium hover:underline" onClick={() => onPreview(d)}>{d.originalFilename}</button><span className="hidden text-xs text-muted-foreground sm:inline">{bytes(d.sizeBytes)}</span>
             {open && d.status !== 'approved' && <Button size="sm" variant={d.status === 'rejected' ? 'default' : 'ghost'} onClick={() => { replaceId.current = d.id; replaceRef.current?.click(); }}>Replace</Button>}{open && d.status === 'uploaded' && <Button size="icon-sm" variant="ghost" aria-label={`Remove ${d.originalFilename}`} onClick={() => remove.mutate(d.id)}><Trash2 /></Button>}</div>
           {d.status === 'rejected' && <p className="border-t border-destructive/30 bg-destructive/5 px-3 py-2"><span className="font-medium text-destructive">{REJECTION_REASONS[d.rejectionReason as RejectionReason] ?? 'Please send this again'}</span>{d.rejectionInstructions && <span className="block">{d.rejectionInstructions}</span>}</p>}
         </li>))}</ul>}
-      {pending.length > 0 && <ul className="mt-3 space-y-2" aria-live="polite">{pending.map((p) => <li key={p.key} className="rounded-md border px-3 py-2"><div className="flex justify-between gap-2"><span className="truncate">{p.name}</span>{p.error ? <button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setPending((l) => l.filter((x) => x.key !== p.key))}>Dismiss</button> : <span className="tabular-nums">{p.percent}%</span>}</div>{p.error ? <p className="text-destructive">{p.error}</p> : <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={p.percent} aria-valuemin={0} aria-valuemax={100} aria-label={`Uploading ${p.name}`}><div className="h-full bg-primary transition-[width]" style={{ width: `${p.percent}%` }} /></div>}</li>)}</ul>}
+      {pending.length > 0 && <ul className="mt-3 space-y-2" aria-live="polite">{pending.map((p) => <li key={p.key} className="rounded-md border px-3 py-2"><div className="flex justify-between gap-2"><span className="truncate">{p.name}</span>{p.error ? <span className="flex shrink-0 gap-3">{p.retry && <button type="button" className="font-medium text-link hover:underline" onClick={p.retry}>Try again</button>}<button type="button" className="text-muted-foreground hover:text-foreground" onClick={() => setPending((l) => l.filter((x) => x.key !== p.key))}>Dismiss</button></span> : <span className="tabular-nums">{p.percent}%</span>}</div>{p.error ? <p className="text-destructive">{p.error}</p> : <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={p.percent} aria-valuemin={0} aria-valuemax={100} aria-label={`Uploading ${p.name}`}><div className="h-full bg-primary transition-[width]" style={{ width: `${p.percent}%` }} /></div>}</li>)}</ul>}
       {item.unavailableAt && item.status !== 'not_applicable' && item.status !== 'approved' ? <div className="mt-3 flex items-center justify-between gap-2 rounded-md bg-muted px-3 py-2"><span>You told us this is unavailable: “{item.unavailableReason}”</span>{open && <Button size="sm" variant="ghost" onClick={() => undo.mutate()}>Undo</Button>}</div>
         : canAdd && item.status !== 'rejected' && <div className="mt-3 flex flex-wrap items-center gap-2"><Button variant={files ? 'outline' : 'default'} className="h-10 grow sm:grow-0" onClick={drop.open}><Upload />{files ? 'Add another file' : 'Choose file'}</Button>{photos && <Button variant="outline" className="h-10 grow sm:hidden" onClick={() => camera.current?.click()}><Camera />Take photo</Button>}<span className="hidden text-muted-foreground sm:inline">or drop it here</span>{!files && <Button variant="ghost" className="h-10 sm:ml-auto" onClick={() => onUnavailable(item)}>I don&apos;t have this</Button>}</div>}
       {canAdd && !files && <p className="mt-2 text-xs text-muted-foreground"><span className="uppercase">{item.acceptedFormats.join(', ')}</span>, up to {item.maxFileSizeMb} MB</p>}

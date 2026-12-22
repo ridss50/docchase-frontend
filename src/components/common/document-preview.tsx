@@ -5,6 +5,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { api, type ApiError } from '@/lib/api';
+import { saveFile } from '@/lib/files';
 import { cn } from '@/lib/utils';
 
 interface Props { path: string; params?: Record<string, string>; mimeType: string; filename: string; className?: string }
@@ -45,7 +46,7 @@ export function DocumentPreview({ path, params, mimeType, filename, className }:
     })().catch((e: ApiError) => { if (!stopped) setError(e.name === 'PasswordException' ? 'This PDF is password protected.' : e.message); });
     return () => { stopped = true; if (url) URL.revokeObjectURL(url); void loaded?.loadingTask.destroy(); };
   }, [path, key, mimeType, can]);
-  const download = (): void => void api.download(path, { params: { ...params, download: 'true' }, fallbackName: filename });
+  const download = (): void => void saveFile(path, { params: { ...params, download: 'true' }, fallbackName: filename });
   const zoom = (d: number): void => setScale((s) => Math.min(4, Math.max(0.5, Math.round((s + d) * 100) / 100)));
   return (
     <div ref={frame} className={cn('flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card', className)}>

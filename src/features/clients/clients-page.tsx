@@ -17,6 +17,7 @@ import { useMembers } from '@/hooks/use-options';
 import { useSession } from '@/hooks/use-session';
 import { useUrlState } from '@/hooks/use-url-state';
 import { api } from '@/lib/api';
+import { saveFile } from '@/lib/files';
 import { formatDate, plural } from '@/lib/format';
 import { ClientSheet } from './client-form';
 import { ImportDialog } from './import-dialog';
@@ -41,7 +42,7 @@ export function ClientsPage() {
   const filtered = Object.keys(filters).some((k) => !['page', 'pageSize', 'sort', 'order'].includes(k));
   return (
     <>
-      <PageHeader title="Clients" actions={<>{can('clients.manage') && <Button variant="outline" onClick={() => setImporting(true)}><Upload />Import</Button>}<Button variant="outline" onClick={() => void api.download('/clients/export', { params: filters })}><Download />Export</Button>{can('clients.manage') && <Button onClick={() => url.set({ new: 1 }, true)}>Add client</Button>}</>} />
+      <PageHeader title="Clients" actions={<>{can('clients.manage') && <Button variant="outline" onClick={() => setImporting(true)}><Upload />Import</Button>}<Button variant="outline" onClick={() => void saveFile('/clients/export', { params: filters })}><Download />Export</Button>{can('clients.manage') && <Button onClick={() => url.set({ new: 1 }, true)}>Add client</Button>}</>} />
       <FilterBar>
         <SearchInput placeholder="Search clients" />
         <MultiPicker className="w-auto min-w-36" placeholder="Any status" noun="statuses" options={['active', 'onboarding', 'inactive', 'archived'].map((v) => ({ value: v, label: v[0]!.toUpperCase() + v.slice(1) }))} value={url.get('status').split(',').filter(Boolean)} onChange={(v) => { setSelected([]); url.set({ status: v.join(',') }); }} aria-label="Filter by status" />
