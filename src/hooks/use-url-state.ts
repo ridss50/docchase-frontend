@@ -19,6 +19,7 @@ export const useUrlState = (): { get: (key: string) => string; all: Record<strin
 };
 export const useDebounced = <T,>(value: T, ms = 250): T => {
   const [v, setV] = useState(value);
-  useEffect(() => { const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [value, ms]);
+  // No timer when the value is already current, so mounting does not schedule a state update that changes nothing.
+  useEffect(() => { if (Object.is(v, value)) return undefined; const t = setTimeout(() => setV(value), ms); return () => clearTimeout(t); }, [v, value, ms]);
   return v;
 };

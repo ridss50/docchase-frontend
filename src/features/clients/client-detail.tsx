@@ -22,6 +22,7 @@ import { Input } from '@/components/ui/input';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { DocumentsBrowser } from '@/features/documents/documents-page';
+import { AutomationHistory } from '@/features/automation/automation-history';
 import { EmailHistory } from '@/features/emails/email-history';
 import { EmailStatusBadge } from '@/features/emails/email-status';
 import { RequestTable } from '@/features/requests/request-table';
@@ -66,8 +67,8 @@ function Detail({ c }: { c: ClientDetail }) {
         {can('requests.manage') && !archived && <Button asChild><Link href={`/requests/new?clientId=${c.id}`}>New request</Link></Button>}
         {can('clients.manage') && <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="More actions"><MoreHorizontal /></Button></DropdownMenuTrigger><DropdownMenuContent align="end">{!archived && <DropdownMenuItem onSelect={() => setEdit(true)}>Edit client</DropdownMenuItem>}<DropdownMenuItem onSelect={() => (archived ? toggle.mutate() : setArchive(true))}>{archived ? 'Restore client' : 'Archive client'}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>}
       </>} />
-      <Tabs value={tab} onValueChange={(t) => url.set({ tab: t === 'overview' ? null : t, sort: null, order: null, pageSize: null, search: null, deliveryStatus: null, type: null })}>
-        <TabsList className="max-w-full justify-start overflow-x-auto">{[['overview', 'Overview'], ['requests', 'Document requests'], ['documents', 'Documents'], ['recurring', 'Recurring requests'], ['contacts', 'Contacts'], ['emails', 'Emails'], ['notes', 'Notes'], ['activity', 'Activity'], ['settings', 'Settings']].map(([v, l]) => <TabsTrigger key={v} value={v!}>{l}</TabsTrigger>)}</TabsList>
+      <Tabs value={tab} onValueChange={(t) => url.set({ tab: t === 'overview' ? null : t, sort: null, order: null, pageSize: null, search: null, deliveryStatus: null, type: null, status: null, from: null, to: null })}>
+        <TabsList className="max-w-full justify-start overflow-x-auto">{[['overview', 'Overview'], ['requests', 'Document requests'], ['documents', 'Documents'], ['recurring', 'Recurring requests'], ['contacts', 'Contacts'], ['emails', 'Emails'], ...(can('reminders.manage', 'automation.manage') ? [['automation', 'Automation']] : []), ['notes', 'Notes'], ['activity', 'Activity'], ['settings', 'Settings']].map(([v, l]) => <TabsTrigger key={v} value={v!}>{l}</TabsTrigger>)}</TabsList>
         <TabsContent value="overview" className="mt-3 space-y-4">
           <section aria-label="Key figures" className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border bg-border lg:grid-cols-4">{([['Outstanding requests', c.openRequests, c.overdueRequests ? `${c.overdueRequests} overdue` : 'None overdue'], ['Missing documents', c.missingDocuments, c.rejectedDocuments ? `${c.rejectedDocuments} rejected` : 'None rejected'], ['Next deadline', formatDate(c.nextDeadline), c.nextDeadline ? '' : 'Nothing is due'], ['Last submission', c.lastSubmissionAt ? dayOf(c.lastSubmissionAt) : '—', c.lastSubmissionAt ? ago(c.lastSubmissionAt) : 'No uploads yet']] as const).map(([k, v, s]) => <div key={k} className="bg-card px-4 py-3"><p className="text-muted-foreground">{k}</p><p className="mt-0.5 text-xl font-semibold tracking-tight">{v}</p><p className="text-xs text-muted-foreground">{s}</p></div>)}</section>
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
@@ -83,6 +84,7 @@ function Detail({ c }: { c: ClientDetail }) {
         <TabsContent value="recurring" className="mt-3"><ClientRecurring clientId={c.id} /></TabsContent>
         <TabsContent value="contacts" className="mt-3"><Contacts clientId={c.id} /></TabsContent>
         <TabsContent value="emails" className="mt-3">{tab === 'emails' && <EmailHistory scope={{ clientId: c.id }} empty={<EmptyState title="No emails to this client yet" />} />}</TabsContent>
+        <TabsContent value="automation" className="mt-3">{tab === 'automation' && can('reminders.manage', 'automation.manage') && <><p className="mb-3 text-sm text-muted-foreground">Reminders and recurring requests for this client. Schedules are under Recurring requests; failed emails under Emails.</p><AutomationHistory scope={{ clientId: c.id }} /></>}</TabsContent>
         <TabsContent value="notes" className="mt-3"><Notes clientId={c.id} /></TabsContent>
         <TabsContent value="activity" className="mt-3"><Panel><Timeline clientId={c.id} /></Panel></TabsContent>
         <TabsContent value="settings" className="mt-3"><Panel title="Client settings"><Facts items={[['Status', label(c.status)], ['Accountant', c.assignedUserName ?? 'Unassigned'], ['Currency', c.currency], ['Tags', c.tags.join(', ')]]} />{can('clients.manage') ? <div className="mt-4 flex gap-2">{!archived && <Button variant="outline" onClick={() => setEdit(true)}>Edit settings</Button>}<Button variant="outline" onClick={() => (archived ? toggle.mutate() : setArchive(true))}>{archived ? 'Restore client' : 'Archive client'}</Button></div> : <p className="mt-4 text-muted-foreground">Ask an admin to change these settings.</p>}</Panel></TabsContent>

@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { AUTOMATION_NOTE } from '@/features/emails/automation-note';
+import { AutomationNotice } from '@/features/automation/automation-status';
 import { EmailPreviewDialog } from '@/features/emails/email-preview';
 import { PortalPreview } from '@/features/portal/portal-preview';
 import { useAction, useApi } from '@/hooks/use-api';
@@ -107,7 +107,7 @@ export function RequestBuilder({ existing }: { existing?: RequestDetail }) {
           <Panel title="Deadline and reminders" description={`Reminders go out at ${settings?.reminderHour ?? 9}:00 (${tz}) and only mention documents that are still missing.`}><div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Due date"><DatePicker value={draft.dueDate} onChange={(v) => v && set({ dueDate: v })} /></Field><Field label="Priority"><NativeSelect value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })} options={PRIORITIES.map((p) => ({ value: p, label: label(p) }))} /></Field></div>
             {draft.dueDate < today && <p className="text-warning">This date is in the past, so the request will be overdue as soon as it is sent.</p>}
-            <div><p className="mb-1.5 font-medium">Automatic reminders</p><p className="mb-2 text-xs text-muted-foreground">{AUTOMATION_NOTE}</p><ReminderOffsets value={draft.reminderOffsets} onChange={(reminderOffsets) => set({ reminderOffsets })} /></div>
+            <div><p className="mb-1.5 font-medium">Automatic reminders</p><AutomationNotice className="mb-2" /><ReminderOffsets value={draft.reminderOffsets} onChange={(reminderOffsets) => set({ reminderOffsets })} /></div>
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Tell the accountant when still missing" hint="Days after the deadline. Leave empty to turn off."><Input type="number" min={0} max={120} value={draft.escalationOffset ?? ''} onChange={(e) => set({ escalationOffset: e.target.value === '' ? null : Number(e.target.value) })} /></Field><Field label="Most reminders per request"><Input type="number" min={0} max={50} value={draft.maxReminders} onChange={(e) => set({ maxReminders: Number(e.target.value) })} /></Field></div>
             <label className="flex items-center gap-2"><Switch checked={draft.excludeWeekends} onCheckedChange={(excludeWeekends) => set({ excludeWeekends })} />Move weekend reminders to a working day</label>
           </div></Panel>

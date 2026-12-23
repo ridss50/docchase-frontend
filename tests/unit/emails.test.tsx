@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import type { EmailLog, Me, RequestDetail } from '@docchase/types';
-import { calls, me, mockApi, nav, page, setUrl } from './harness';
+import { calls, me, mockApi, nav, page, setUrl, settle } from './harness';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 jest.mock('next/navigation', () => {
@@ -101,6 +101,9 @@ describe('email history page', () => {
     expect(await screen.findByText('No emails yet')).toBeInTheDocument();
     act(() => setUrl('deliveryStatus=bounced'));
     expect(await screen.findByText('No emails match these filters')).toBeInTheDocument();
+    // The filtered request has to answer too, not only the empty page kept from before it.
+    await waitFor(() => expect(listCalls().at(-1)!.query.deliveryStatus).toBe('bounced')); await settle(client);
+    expect(screen.getByText('No emails match these filters')).toBeInTheDocument();
   });
   it('recovers from a failed load', async () => {
     let fail = true; mockApi((u) => (u.pathname === '/email-logs' ? (fail ? { status: 503, body: { error: { code: 'INTERNAL', message: 'Service unavailable' } } } : { body: page(ROWS) }) : undefined));

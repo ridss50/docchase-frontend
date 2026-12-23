@@ -10,7 +10,7 @@ const MAP: Record<string, [Tone, string?]> = {
   pending: ['neutral'], uploaded: ['info'], approved: ['success'], rejected: ['danger'], not_applicable: ['neutral'],
   active: ['success'], inactive: ['neutral'], onboarding: ['info'], archived: ['neutral'], paused: ['warning'], stopped: ['neutral'],
   passed: ['success'], warning: ['warning'], failed: ['danger'], manual_review: ['warning', 'Check by eye'],
-  scheduled: ['info'], queued: ['info'], skipped: ['neutral'], succeeded: ['success'], running: ['info'],
+  scheduled: ['info'], queued: ['info'], skipped: ['neutral'], missed: ['warning'], succeeded: ['success'], running: ['info'],
   low: ['neutral'], normal: ['neutral'], high: ['warning'], urgent: ['danger'],
 };
 export const Tag = ({ tone = 'neutral', className, children }: { tone?: Tone; className?: string; children: React.ReactNode }) => (

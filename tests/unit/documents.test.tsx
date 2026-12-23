@@ -1,7 +1,7 @@
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PortalItem, PortalRequest } from '@docchase/types';
-import { mockApi, show } from './harness';
+import { mockApi, settle, show } from './harness';
 
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }), usePathname: () => '/documents', useSearchParams: () => new URLSearchParams() }));
 const toasts = { error: jest.fn(), success: jest.fn(), loading: jest.fn((..._a: unknown[]) => 't1'), dismiss: jest.fn() };
@@ -114,15 +114,15 @@ describe('upload client', () => {
     const headers: Record<string, string> = {};
     FakeXhr.prototype.setRequestHeader = function (k: string, v: string) { headers[k] = v; };
     const done = api.upload('/documents', pdf(), { clientId: 'c1', categoryId: undefined });
-    act(() => xhr.answer[0]!(ok)); await expect(done).resolves.toEqual({ id: 'd1' });
+    xhr.answer[0]!(ok); await expect(done).resolves.toEqual({ id: 'd1' });
     expect(headers['Content-Type']).toBeUndefined(); expect(headers['X-CSRF-Token']).toBeDefined();
     expect(xhr.sent[0]!.get('clientId')).toBe('c1'); expect(xhr.sent[0]!.has('categoryId')).toBe(false); expect((xhr.sent[0]!.get('file') as File).name).toBe('bank.pdf');
     FakeXhr.prototype.setRequestHeader = function () {};
   });
   it('reports an interrupted upload and a 413 from the proxy', async () => {
-    const a = api.upload('/documents', pdf()); act(() => xhr.answer[0]!('network')); await expect(a).rejects.toMatchObject({ status: 0, code: 'OFFLINE' });
-    const b = api.upload('/documents', pdf()); act(() => xhr.answer[1]!({ status: 413, responseText: '<html>Too large</html>' })); await expect(b).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/25 MB/) });
-    const c = api.upload('/documents', pdf()); act(() => xhr.answer[2]!('abort')); await expect(c).rejects.toBeInstanceOf(ApiError);
+    const a = api.upload('/documents', pdf()); xhr.answer[0]!('network'); await expect(a).rejects.toMatchObject({ status: 0, code: 'OFFLINE' });
+    const b = api.upload('/documents', pdf()); xhr.answer[1]!({ status: 413, responseText: '<html>Too large</html>' }); await expect(b).rejects.toMatchObject({ status: 413, message: expect.stringMatching(/25 MB/) });
+    const c = api.upload('/documents', pdf()); xhr.answer[2]!('abort'); await expect(c).rejects.toBeInstanceOf(ApiError);
   });
 });
 
@@ -137,20 +137,23 @@ describe('staff upload dialog', () => {
     act(() => xhr.progress[0]!({ lengthComputable: true, loaded: 50, total: 100 }));
     expect(screen.getByRole('progressbar', { name: 'Upload progress' })).toHaveAttribute('aria-valuenow', '25');
     expect(screen.getByRole('button', { name: 'Uploading…' })).toBeDisabled();
-    act(() => xhr.answer[0]!(ok)); await waitFor(() => expect(xhr.answer).toHaveLength(2)); act(() => xhr.answer[1]!(ok));
+    await act(async () => { xhr.answer[0]!(ok); }); await waitFor(() => expect(xhr.answer).toHaveLength(2)); await act(async () => { xhr.answer[1]!(ok); });
     await waitFor(() => expect(closed).toHaveBeenCalledWith(false)); expect(toasts.success).toHaveBeenCalledWith('Documents uploaded');
     expect(xhr.sent.map((f) => (f.get('file') as File).name)).toEqual(['a.pdf', 'b.pdf']);
+    await settle();
   });
   it('after a failure, tries again with only the files that were not stored', async () => {
     await userEvent.upload(await open(), [pdf('a.pdf'), pdf('b.pdf')]);
     await userEvent.click(screen.getByRole('button', { name: 'Upload' }));
-    await waitFor(() => expect(xhr.answer).toHaveLength(1)); act(() => xhr.answer[0]!(ok));
-    await waitFor(() => expect(xhr.answer).toHaveLength(2)); act(() => xhr.answer[1]!('network'));
+    await waitFor(() => expect(xhr.answer).toHaveLength(1)); await act(async () => { xhr.answer[0]!(ok); });
+    await waitFor(() => expect(xhr.answer).toHaveLength(2)); await act(async () => { xhr.answer[1]!('network'); });
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith(expect.stringMatching(/interrupted/)));
     expect(screen.queryByText('a.pdf')).not.toBeInTheDocument(); expect(screen.getByText('b.pdf')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(xhr.answer).toHaveLength(3)); act(() => xhr.answer[2]!(ok));
+    await waitFor(() => expect(xhr.answer).toHaveLength(3)); await act(async () => { xhr.answer[2]!(ok); });
+    await waitFor(() => expect(toasts.success).toHaveBeenCalledWith('Documents uploaded')); expect(screen.queryByText('b.pdf')).not.toBeInTheDocument();
     expect(xhr.sent.map((f) => (f.get('file') as File).name)).toEqual(['a.pdf', 'b.pdf', 'b.pdf']);
+    await settle();
   });
   it('refuses an oversized file and a wrong file type without uploading', async () => {
     const input = await open();
@@ -159,6 +162,7 @@ describe('staff upload dialog', () => {
     await userEvent.upload(input, [new File(['x'], 'tool.exe', { type: 'application/x-msdownload' })], { applyAccept: false });
     expect(await screen.findByRole('alert')).toHaveTextContent(/tool.exe is not an accepted file type/);
     expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled(); expect(xhr.sent).toHaveLength(0);
+    await settle();
   });
 });
 
@@ -203,17 +207,17 @@ describe('client portal uploads', () => {
   it('offers to try again after a dropped connection, and the retry succeeds', async () => {
     mockApi(() => ({ body: portal })); show(<PortalPage />);
     await userEvent.upload(await screen.findByLabelText('Upload Bank Statement'), pdf());
-    await waitFor(() => expect(xhr.answer).toHaveLength(1)); act(() => xhr.answer[0]!('network'));
+    await waitFor(() => expect(xhr.answer).toHaveLength(1)); await act(async () => { xhr.answer[0]!('network'); });
     expect(await screen.findByText(/upload was interrupted/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(xhr.answer).toHaveLength(2)); expect(xhr.sent[1]!.get('file')).toBe(xhr.sent[0]!.get('file'));
-    act(() => xhr.answer[1]!(ok)); await waitFor(() => expect(screen.queryByText(/upload was interrupted/)).not.toBeInTheDocument());
+    await act(async () => { xhr.answer[1]!(ok); }); await waitFor(() => expect(screen.queryByText(/upload was interrupted/)).not.toBeInTheDocument());
   });
   it('does not offer a retry when the server rejects the file itself', async () => {
     mockApi(() => ({ body: portal })); show(<PortalPage />);
     await userEvent.upload(await screen.findByLabelText('Upload Bank Statement'), pdf());
     await waitFor(() => expect(xhr.answer).toHaveLength(1));
-    act(() => xhr.answer[0]!({ status: 415, responseText: JSON.stringify({ error: { code: 'SIGNATURE_MISMATCH', message: 'The file content does not match' } }) }));
+    await act(async () => { xhr.answer[0]!({ status: 415, responseText: JSON.stringify({ error: { code: 'SIGNATURE_MISMATCH', message: 'The file content does not match' } }) }); });
     expect(await screen.findByText('The file content does not match')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
   it('refuses a file type the item does not accept before uploading', async () => {

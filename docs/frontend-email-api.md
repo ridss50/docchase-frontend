@@ -724,7 +724,7 @@ There is no email analytics endpoint. What exists:
 | Endpoint | Purpose |
 |---|---|
 | `POST /webhooks/resend` | Called by Resend only, authenticated by its signature. Never call it from a browser |
-| `POST /internal/scheduler/tick` | Called by an external scheduler with `Authorization: Bearer <CRON_SECRET>`. A secret must never reach the frontend |
+| `POST /internal/automation/run` (old name `/internal/scheduler/tick`) | Called by an external scheduler with `Authorization: Bearer <scheduler secret>`. A secret must never reach the frontend. See `frontend-automation-api.md` |
 
 ### Emails sent as side effects of other endpoints
 

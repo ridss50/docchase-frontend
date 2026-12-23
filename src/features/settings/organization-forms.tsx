@@ -10,18 +10,20 @@ import { Load } from '@/components/common/states';
 import { Field, NativeSelect, applyServerErrors } from '@/components/forms/field';
 import { ReminderOffsets } from '@/components/forms/reminder-offsets';
 import { Button } from '@/components/ui/button';
-import { AUTOMATION_NOTE } from '@/features/emails/automation-note';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
-import { zones } from '@/features/automation/recurring-page';
+import { AutomationSettings } from '@/features/automation/automation-settings';
+import { timezoneOptions } from '@/lib/timezone';
 import { PortalPreview } from '@/features/portal/portal-preview';
 import { useAction, useApi } from '@/hooks/use-api';
 import { useSession } from '@/hooks/use-session';
 import { api } from '@/lib/api';
 
 type Org = z.input<typeof organizationSchema>; type Settings = z.input<typeof settingsSchema>;
+const OWN = ['timezone', 'dateFormat', 'currency', 'financialYearStartMonth', 'portalTokenTtlDays', 'defaultMaxFileSizeMb', 'retentionMonths', 'ocrEnabled', 'emailSignature'] as const;
+export const pickOwn = (v: z.output<typeof settingsSchema>): Partial<z.output<typeof settingsSchema>> => Object.fromEntries(OWN.filter((k) => k in v).map((k) => [k, v[k]]));
 const blank = { setValueAs: (v: string | null) => v ?? '' };
 function OrganizationDetailsForm({ onSaved, submitLabel = 'Save details' }: { onSaved?: () => void; submitLabel?: string }) {
   const { organization: o } = useSession(); const form = useForm<Org, unknown, z.output<typeof organizationSchema>>({ resolver: zodResolver(organizationSchema), defaultValues: { name: o!.name, businessType: o!.businessType ?? '', companySize: o!.companySize ?? '', contactEmail: o!.contactEmail ?? '', phone: o!.phone ?? '', website: o!.website ?? '', address: o!.address ?? '' } }); const e = form.formState.errors;
@@ -30,26 +32,27 @@ function OrganizationDetailsForm({ onSaved, submitLabel = 'Save details' }: { on
 }
 function SettingsForm() {
   const { settings } = useSession(); const form = useForm<Settings, unknown, z.output<typeof settingsSchema>>({ resolver: zodResolver(settingsSchema), defaultValues: settings! }); const e = form.formState.errors;
-  const save = useAction((v: z.output<typeof settingsSchema>) => api.patch('/settings', v), { success: 'Settings saved', onError: (x) => applyServerErrors(form, x) }); const number = (name: 'portalTokenTtlDays' | 'defaultMaxFileSizeMb' | 'reminderHour' | 'maxReminders', l: string, min: number, max: number, hint?: string) => <Field label={l} error={e[name]?.message} hint={hint}><Input type="number" min={min} max={max} {...form.register(name)} /></Field>;
-  const toggle = (name: 'excludeWeekends' | 'ocrEnabled', l: string) => <label className="flex items-center gap-2"><Switch defaultChecked={settings![name]} onCheckedChange={(c) => form.setValue(name, c)} />{l}</label>;
+  // Only this form's own fields are sent. Automation and branding settings are saved by their own sections, so a
+  // stale copy here can never switch automation back or undo another change.
+  const save = useAction((v: z.output<typeof settingsSchema>) => api.patch('/settings', pickOwn(v)), { success: 'Settings saved', onError: (x) => applyServerErrors(form, x) }); const number = (name: 'portalTokenTtlDays' | 'defaultMaxFileSizeMb', l: string, min: number, max: number, hint?: string) => <Field label={l} error={e[name]?.message} hint={hint}><Input type="number" min={min} max={max} {...form.register(name)} /></Field>;
+  const toggle = (name: 'ocrEnabled', l: string) => <label className="flex items-center gap-2"><Switch defaultChecked={settings![name]} onCheckedChange={(c) => form.setValue(name, c)} />{l}</label>;
   return (
     <form noValidate className="space-y-4" onSubmit={form.handleSubmit((v) => save.mutate(v))}>
-      <Panel title="Regional"><div className="grid gap-4 sm:grid-cols-2"><Field label="Timezone" hint="Used for deadlines, reminders and reports"><NativeSelect options={zones()} {...form.register('timezone')} /></Field><Field label="Date format"><NativeSelect options={DATE_FORMATS} {...form.register('dateFormat')} /></Field><Field label="Default currency" error={e.currency?.message}><Input maxLength={3} {...form.register('currency')} /></Field><Field label="Financial year starts"><NativeSelect options={MONTH_NAMES.map((m, i) => ({ value: String(i + 1), label: m }))} {...form.register('financialYearStartMonth')} /></Field></div></Panel>
+      <Panel title="Regional"><div className="grid gap-4 sm:grid-cols-2"><Field label="Timezone" hint="Used for deadlines, reminders and reports"><NativeSelect options={timezoneOptions(settings!.timezone)} {...form.register('timezone')} /></Field><Field label="Date format"><NativeSelect options={DATE_FORMATS} {...form.register('dateFormat')} /></Field><Field label="Default currency" error={e.currency?.message}><Input maxLength={3} {...form.register('currency')} /></Field><Field label="Financial year starts"><NativeSelect options={MONTH_NAMES.map((m, i) => ({ value: String(i + 1), label: m }))} {...form.register('financialYearStartMonth')} /></Field></div></Panel>
       <Panel title="Documents and portal"><div className="grid gap-4 sm:grid-cols-2">{number('portalTokenTtlDays', 'Secure links work for, in days', 1, 180, 'Applies to new links')}{number('defaultMaxFileSizeMb', 'Default file size limit, in MB', 1, 25, 'Used for new checklist items')}<Field label="Keep documents for, in months" optional hint="A policy note for your team. DocChase never deletes documents by itself." error={e.retentionMonths?.message}><Input type="number" min={12} max={240} {...form.register('retentionMonths', { setValueAs: (v: string | number | null) => (v === '' || v === null ? null : Number(v)) })} /></Field><div className="flex items-end pb-2">{toggle('ocrEnabled', 'Read scanned documents with text recognition')}</div></div></Panel>
-      <Panel title="Reminder rules" description={AUTOMATION_NOTE} className="scroll-mt-16"><div className="grid gap-4 sm:grid-cols-2">{number('reminderHour', 'Send reminders at this hour', 0, 23, 'From 0 to 23, in your timezone')}{number('maxReminders', 'Most reminders per request', 0, 50)}{toggle('excludeWeekends', 'Do not send on weekends')}</div></Panel>
       <Panel title="Email signature"><Textarea aria-label="Email signature" rows={3} {...form.register('emailSignature')} /></Panel><Button disabled={save.isPending}>Save settings</Button>
     </form>
   );
 }
 function ReminderDefaults() {
   const query = useApi<{ clientOffsets: number[]; escalationOffset: number | null }>('/settings/reminder-rules'); const [v, setV] = useState<{ clientOffsets: number[]; escalationOffset: number | null } | null>(null); useEffect(() => { if (query.data) setV(query.data); }, [query.data]); const save = useAction(() => api.put('/settings/reminder-rules', v), { success: 'Default schedule saved' });
-  return <div id="reminders" className="scroll-mt-16"><Panel title="Default reminder schedule" description={`New requests start with this schedule. Existing requests keep theirs. ${AUTOMATION_NOTE}`}>{v ? <div className="space-y-4"><ReminderOffsets value={v.clientOffsets} onChange={(clientOffsets) => setV({ ...v, clientOffsets })} /><Field label="Tell the accountant, days after the deadline" hint="Leave empty to turn off" className="max-w-xs"><Input type="number" min={0} max={120} value={v.escalationOffset ?? ''} onChange={(e) => setV({ ...v, escalationOffset: e.target.value === '' ? null : Number(e.target.value) })} /></Field><Button disabled={save.isPending} onClick={() => save.mutate()}>Save schedule</Button></div> : <p>Loading…</p>}</Panel></div>;
+  return <div id="reminders" className="scroll-mt-16"><Panel title="Default reminder schedule" description="New requests start with this schedule. Existing requests keep theirs. Days are counted from each request's deadline.">{v ? <div className="space-y-4"><ReminderOffsets value={v.clientOffsets} onChange={(clientOffsets) => setV({ ...v, clientOffsets })} /><Field label="Tell the accountant, days after the deadline" hint="Leave empty to turn off" className="max-w-xs"><Input type="number" min={0} max={120} value={v.escalationOffset ?? ''} onChange={(e) => setV({ ...v, escalationOffset: e.target.value === '' ? null : Number(e.target.value) })} /></Field><Button disabled={save.isPending} onClick={() => save.mutate()}>Save schedule</Button></div> : <p>Loading…</p>}</Panel></div>;
 }
 function RolePermissions() {
   const query = useApi<Record<'owner' | 'admin' | 'accountant', Permission[]>>('/settings/role-permissions'); const save = useAction(({ role, permissions }: { role: string; permissions: Permission[] }) => api.put(`/settings/role-permissions/${role}`, { permissions }), { success: 'Permissions updated' });
   return <Panel title="Team permissions" description="Changes apply immediately. Owners always have every permission."><Load query={query}>{(r) => <div className="relative overflow-x-auto"><table className="w-full"><thead><tr className="border-b text-xs text-muted-foreground"><th className="py-2 text-left font-medium">Permission</th>{['Owner', 'Admin', 'Accountant'].map((h) => <th key={h} className="w-24 py-2 font-medium">{h}</th>)}</tr></thead><tbody>{(Object.entries(PERMISSIONS) as [Permission, string][]).map(([k, l]) => <tr key={k} className="border-b last:border-0"><td className="py-2 pr-2">{l}</td>{(['owner', 'admin', 'accountant'] as const).map((role) => <td key={role} className="text-center"><Checkbox aria-label={`${role}: ${l}`} disabled={role === 'owner' || save.isPending} checked={r[role].includes(k)} onCheckedChange={(c) => save.mutate({ role, permissions: c === true ? [...r[role], k] : r[role].filter((x) => x !== k) })} /></td>)}</tr>)}</tbody></table></div>}</Load></Panel>;
 }
-export function OrganizationSettingsPage() { const { can } = useSession(); if (!can('settings.manage')) return <p>You do not have permission to change organization settings.</p>; return <><PageHeader title="Organization settings" /><div className="max-w-3xl space-y-4"><Panel title="Organization"><OrganizationDetailsForm /></Panel><SettingsForm /><ReminderDefaults />{can('permissions.manage') && <RolePermissions />}</div></>; }
+export function OrganizationSettingsPage() { const { can } = useSession(); if (!can('settings.manage')) return <p>You do not have permission to change organization settings.</p>; return <><PageHeader title="Organization settings" /><div className="max-w-3xl space-y-4"><Panel title="Organization"><OrganizationDetailsForm /></Panel><SettingsForm /><AutomationSettings /><ReminderDefaults />{can('permissions.manage') && <RolePermissions />}</div></>; }
 
 export function BrandingForm({ onSaved, submitLabel = 'Save branding' }: { onSaved?: () => void; submitLabel?: string }) {
   const { organization: o, settings } = useSession(); const [color, setColor] = useState(o!.brandColor); const [welcome, setWelcome] = useState(settings!.portalWelcomeMessage); const [logo, setLogo] = useState<string | null>(null); const file = useRef<HTMLInputElement>(null);

@@ -24,7 +24,8 @@ import { useSession } from '@/hooks/use-session';
 import { useUrlState } from '@/hooks/use-url-state';
 import { api } from '@/lib/api';
 import { checkFile, saveFile } from '@/lib/files';
-import { ago, bytes, dateTime, formatDate, formatPeriod, label } from '@/lib/format';
+import { ago, bytes, dateTime, formatDate, formatPeriod, label, plural } from '@/lib/format';
+import { AutomationNotice } from '@/features/automation/automation-status';
 import { ReminderDialog, ResendLinkDialog, useBlockedAddresses } from '@/features/emails/email-actions';
 import type { ReminderHistoryItem } from '@/features/emails/email-api';
 import { EmailHistory } from '@/features/emails/email-history';
@@ -67,7 +68,13 @@ function Access({ request, open }: { request: RequestDetail; open: boolean }) {
 function Reminders({ request, open }: { request: RequestDetail; open: boolean }) {
   const query = useApi<ReminderHistoryItem[]>(`/reminders/${request.id}/history`); const { can } = useSession();
   const pause = useAction(() => api.post(`/reminders/${request.id}/${request.remindersPaused ? 'resume' : 'pause'}`), { success: request.remindersPaused ? 'Reminders resumed' : 'Reminders paused' });
-  return <Panel title="Reminders" action={open && can('reminders.manage') && <Button size="xs" variant="ghost" onClick={() => pause.mutate()}>{request.remindersPaused ? 'Resume' : 'Pause'}</Button>}>{request.remindersPaused && <p className="mb-2 text-warning">Automatic reminders are paused</p>}<Load query={query}>{(list) => list.length ? <ul className="space-y-2">{list.map((r) => <li key={r.id} className="flex items-start justify-between gap-2"><span><span className="block">{r.kind === 'manual' ? 'Sent by hand' : r.audience === 'accountant' ? 'Escalation to accountant' : offsetLabel(r.offsetDays ?? 0)}</span><span className="text-xs text-muted-foreground">{r.note ?? dateTime(r.processedAt ?? r.scheduledFor)}</span></span><StatusBadge status={r.status} /></li>)}</ul> : <p className="text-muted-foreground">Nothing scheduled</p>}</Load></Panel>;
+  const list = query.data ?? []; const client = list.filter((h) => h.audience === 'client');
+  const nextAt = client.find((h) => h.status === 'scheduled')?.scheduledFor; const done = client.filter((h) => h.status === 'sent' || h.status === 'queued'); const last = done.at(-1);
+  return <Panel title="Reminders" action={open && can('reminders.manage') && <Button size="xs" variant="ghost" disabled={pause.isPending} onClick={() => pause.mutate()}>{request.remindersPaused ? 'Resume' : 'Pause'}</Button>}>
+    {request.remindersPaused ? <p className="mb-2 text-warning">Automatic reminders are paused for this request. Manual reminders still work.</p> : open && <AutomationNotice className="mb-2" />}
+    {query.data && <dl className="mb-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm"><dt className="text-muted-foreground">Next</dt><dd>{open && nextAt ? dateTime(nextAt) : 'None planned'}</dd><dt className="text-muted-foreground">Last sent</dt><dd>{last ? dateTime(last.processedAt ?? last.scheduledFor) : 'None yet'}</dd><dt className="text-muted-foreground">Sent</dt><dd>{plural(done.length, 'reminder')}, automatic ones limited to {request.maxReminders}</dd></dl>}
+    {(request.recurringRequestId || can('reminders.manage', 'automation.manage')) && <div className="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-xs">{request.recurringRequestId && <Link href={`/recurring?open=${request.recurringRequestId}`} className="font-medium text-link hover:underline">Recurring schedule</Link>}{can('reminders.manage', 'automation.manage') && <Link href={`/automation?requestId=${request.id}`} className="font-medium text-link hover:underline">Automation history</Link>}<Link href={`/emails?requestId=${request.id}`} className="font-medium text-link hover:underline">Email history</Link></div>}
+    <Load query={query}>{(list) => list.length ? <ul className="space-y-2">{list.map((r) => <li key={r.id} className="flex items-start justify-between gap-2"><span><span className="block">{r.kind === 'manual' ? 'Sent by hand' : r.audience === 'accountant' ? 'Escalation to accountant' : offsetLabel(r.offsetDays ?? 0)}</span><span className="text-xs text-muted-foreground">{r.note ?? dateTime(r.processedAt ?? r.scheduledFor)}</span></span><StatusBadge status={r.status} /></li>)}</ul> : <p className="text-muted-foreground">Nothing scheduled</p>}</Load></Panel>;
 }
 export function RequestDetailPage({ id }: { id: string }) {
   const query = useApi<RequestDetail>(`/requests/${id}`, undefined, { refetchInterval: 15_000 });

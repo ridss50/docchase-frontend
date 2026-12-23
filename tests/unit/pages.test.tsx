@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ClientRow, DocumentRow, PortalRequest } from '@docchase/types';
-import { calls, mockApi, nav, page, setUrl, show } from './harness';
+import { calls, mockApi, nav, page, setUrl, settle, show } from './harness';
 
 jest.mock('next/navigation', () => {
   const { useSyncExternalStore } = jest.requireActual<typeof import('react')>('react');
@@ -41,6 +41,7 @@ describe('client table', () => {
     act(() => setUrl('page=2')); api(); show(<ClientsPage />); await screen.findByText('Company 1');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search clients' }), { target: { value: 'acme' } });
     await waitFor(() => expect(last()).toEqual({ search: 'acme' }));
+    await settle(); expect(screen.getByText('Company 1')).toBeInTheDocument();
   });
   it('pages, sorts and filters on the server', async () => {
     api(); show(<ClientsPage />); await screen.findByText('Company 1'); expect(screen.getByText('1–25 of 60')).toBeInTheDocument();
@@ -79,6 +80,7 @@ describe('review queue', () => {
     const doc = { id: 'd1', displayName: 'Bank Statement', clientName: 'Acme', status: 'under_review', validationStatus: 'warning', extension: 'pdf', periodStart: '2026-12-01', periodEnd: '2026-12-31', uploadedAt: new Date().toISOString() } as DocumentRow;
     mockApi((u) => (u.pathname === '/reviews' ? { body: page([doc]) } : undefined)); show(<ReviewQueue />); expect(await screen.findByText('December 2026')).toBeInTheDocument(); expect(screen.getByText('Warning')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Start reviewing' })); expect(nav.push).toHaveBeenCalledWith('/review/d1');
+    await settle();
   });
 });
 describe('client portal', () => {

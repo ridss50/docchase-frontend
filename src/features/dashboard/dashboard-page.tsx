@@ -1,4 +1,5 @@
 'use client';
+import { AutomationStrip } from '@/features/automation/automation-status';
 import { MONTH_NAMES } from '@docchase/shared';
 import type { Dashboard, DashboardCard } from '@docchase/types';
 import { ArrowDownRight, ArrowUpRight, Check, Circle } from 'lucide-react';
@@ -60,6 +61,7 @@ export function DashboardPage() {
         {can('requests.manage') && <Button asChild><Link href="/requests/new">New request</Link></Button>}
       </>} />
       <OnboardingChecklist />
+      <AutomationStrip />
       <Load query={query} fallback={<div className="space-y-4"><Skeleton className="h-44" /><div className="grid gap-4 lg:grid-cols-3"><Skeleton className="h-72" /><Skeleton className="h-72" /><Skeleton className="h-72" /></div></div>}>
         {(d) => (
           <div className="space-y-4">
