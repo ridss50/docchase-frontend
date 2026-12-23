@@ -70,7 +70,7 @@ describe('request builder', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continue' })); await userEvent.click(screen.getByRole('button', { name: 'Continue' })); expect(screen.getByRole('alert')).toHaveTextContent('Title is required');
     fireEvent.change(screen.getByLabelText('Request title'), { target: { value: 'December books' } }); await userEvent.click(screen.getByRole('button', { name: 'Continue' })); expect(screen.getByText('2 days before')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Continue' })); expect(screen.getByLabelText('Client portal preview')).toHaveTextContent('Bank Statement'); await userEvent.click(screen.getByRole('button', { name: 'Send request' }));
-    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/requests/r1'));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/requests/r1?emailed=1'));
     expect(calls.find((c) => c.path === '/requests' && c.method === 'POST')!.body).toMatchObject({ clientId: '11111111-1111-4111-8111-111111111111', title: 'December books', send: true, reminderOffsets: [-2, 0], escalationOffset: 5, sections: [{ name: 'Documents', items: [{ name: 'Bank Statement', isRequired: false }] }] });
   });
 });

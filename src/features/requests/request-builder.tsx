@@ -1,6 +1,7 @@
 'use client';
 import { PRIORITIES, addDays, dateInTimezone, formatPeriod, makeDate, monthEnd, monthStart, parts, type Priority } from '@docchase/shared';
-import type { ClientRow, Page, RequestDetail, TemplateDetail } from '@docchase/types';
+import type { ClientRow, Contact, Page, RequestDetail, TemplateDetail } from '@docchase/types';
+import { Mail } from 'lucide-react';
 import { requestUpdateSchema } from '@docchase/validation';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -14,6 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { AUTOMATION_NOTE } from '@/features/emails/automation-note';
+import { EmailPreviewDialog } from '@/features/emails/email-preview';
 import { PortalPreview } from '@/features/portal/portal-preview';
 import { useAction, useApi } from '@/hooks/use-api';
 import { useClientOptions, useMembers, useTemplates } from '@/hooks/use-options';
@@ -68,10 +71,11 @@ export function RequestBuilder({ existing }: { existing?: RequestDetail }) {
   };
   const go = (to: number): void => { for (let s = editing ? 1 : 0; s < to; s++) { const p = problem(s); if (p) { setStep(s); setError(p); return; } } setError(null); setStep(to); scrollTo({ top: 0 }); };
   const save = useAction(async (send: boolean) => {
-    if (existing) { await api.put(`/requests/${existing.id}`, payload()); if (send) await api.post(`/requests/${existing.id}/send`); return `/requests/${existing.id}`; }
-    if (clientIds.length === 1) return `/requests/${(await api.post<{ id: string }>('/requests', { ...payload(), clientId: clientIds[0], send })).id}`;
+    // After sending one request, its page shows what happened to the email (?emailed=1).
+    if (existing) { await api.put(`/requests/${existing.id}`, payload()); if (send) await api.post(`/requests/${existing.id}/send`); return `/requests/${existing.id}${send ? '?emailed=1' : ''}`; }
+    if (clientIds.length === 1) return `/requests/${(await api.post<{ id: string }>('/requests', { ...payload(), clientId: clientIds[0], send })).id}${send ? '?emailed=1' : ''}`;
     return `/requests/bulk/${(await api.post<{ id: string }>('/requests/bulk', { ...payload(), clientIds, send })).id}`;
-  }, { success: (_o, send) => (send ? 'Request sent' : editing ? 'Request saved' : 'Draft saved'), onSuccess: (href) => router.push(href), onError: (e) => { setError(e.details[0] ? `${e.details[0].path}: ${e.details[0].message}` : e.message); return true; } });
+  }, { success: (_o, send) => (send ? 'Request created and sent' : editing ? 'Request saved' : 'Draft saved. No email was sent.'), onSuccess: (href) => router.push(href), onError: (e) => { setError(e.details[0] ? `${e.details[0].path}: ${e.details[0].message}` : e.message); return true; } });
   const isDraft = !existing || existing.status === 'draft'; const count = sections.reduce((n, s) => n + s.items.length, 0);
   const presets = periodPresets(today); const periodKey = draft.periodStart && draft.periodEnd ? `${draft.periodStart}_${draft.periodEnd}` : ''; const custom = !!periodKey && !presets.some((p) => p.value === periodKey);
   if (!can('requests.manage')) return <p>You do not have permission to create requests.</p>;
@@ -103,12 +107,12 @@ export function RequestBuilder({ existing }: { existing?: RequestDetail }) {
           <Panel title="Deadline and reminders" description={`Reminders go out at ${settings?.reminderHour ?? 9}:00 (${tz}) and only mention documents that are still missing.`}><div className="space-y-5">
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Due date"><DatePicker value={draft.dueDate} onChange={(v) => v && set({ dueDate: v })} /></Field><Field label="Priority"><NativeSelect value={draft.priority} onChange={(e) => set({ priority: e.target.value as Priority })} options={PRIORITIES.map((p) => ({ value: p, label: label(p) }))} /></Field></div>
             {draft.dueDate < today && <p className="text-warning">This date is in the past, so the request will be overdue as soon as it is sent.</p>}
-            <div><p className="mb-1.5 font-medium">Automatic reminders</p><ReminderOffsets value={draft.reminderOffsets} onChange={(reminderOffsets) => set({ reminderOffsets })} /></div>
+            <div><p className="mb-1.5 font-medium">Automatic reminders</p><p className="mb-2 text-xs text-muted-foreground">{AUTOMATION_NOTE}</p><ReminderOffsets value={draft.reminderOffsets} onChange={(reminderOffsets) => set({ reminderOffsets })} /></div>
             <div className="grid gap-4 sm:grid-cols-2"><Field label="Tell the accountant when still missing" hint="Days after the deadline. Leave empty to turn off."><Input type="number" min={0} max={120} value={draft.escalationOffset ?? ''} onChange={(e) => set({ escalationOffset: e.target.value === '' ? null : Number(e.target.value) })} /></Field><Field label="Most reminders per request"><Input type="number" min={0} max={50} value={draft.maxReminders} onChange={(e) => set({ maxReminders: Number(e.target.value) })} /></Field></div>
             <label className="flex items-center gap-2"><Switch checked={draft.excludeWeekends} onCheckedChange={(excludeWeekends) => set({ excludeWeekends })} />Move weekend reminders to a working day</label>
           </div></Panel>
         )}
-        {step === 4 && <div className="grid gap-4 lg:grid-cols-[1fr_20rem]"><PortalPreview title={draft.title} instructions={draft.instructions} description={draft.description} dueDate={draft.dueDate} periodStart={draft.periodStart} periodEnd={draft.periodEnd} sections={sections} /><Panel title="Summary" className="self-start"><dl className="space-y-2.5">{([['Clients', editing ? existing.clientName : plural(clientIds.length, 'client')], ['Documents', `${plural(count, 'document')}, ${sections.reduce((n, s) => n + s.items.filter((i) => i.isRequired).length, 0)} required`], ['Period', formatPeriod(draft.periodStart, draft.periodEnd)], ['Due', formatDate(draft.dueDate)], ['Reminders', plural(draft.reminderOffsets.length, 'reminder')]] as const).map(([k, v]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd>{v}</dd></div>)}</dl></Panel></div>}
+        {step === 4 && <div className="grid gap-4 lg:grid-cols-[1fr_20rem]"><PortalPreview title={draft.title} instructions={draft.instructions} description={draft.description} dueDate={draft.dueDate} periodStart={draft.periodStart} periodEnd={draft.periodEnd} sections={sections} /><Panel title="Summary" className="self-start"><dl className="space-y-2.5">{([['Clients', editing ? existing.clientName : plural(clientIds.length, 'client')], ['Documents', `${plural(count, 'document')}, ${sections.reduce((n, s) => n + s.items.filter((i) => i.isRequired).length, 0)} required`], ['Period', formatPeriod(draft.periodStart, draft.periodEnd)], ['Due', formatDate(draft.dueDate)], ['Reminders', plural(draft.reminderOffsets.length, 'reminder')]] as const).map(([k, v]) => <div key={k}><dt className="text-xs text-muted-foreground">{k}</dt><dd>{v}</dd></div>)}</dl>{isDraft && <EmailRecipients clientIds={clientIds} />}</Panel></div>}
         <div className="mt-5 flex flex-wrap justify-between gap-2">
           <Button type="button" variant="ghost" onClick={() => (step > (editing ? 1 : 0) ? go(step - 1) : router.back())}>{step > (editing ? 1 : 0) ? 'Back' : 'Cancel'}</Button>
           <div className="flex gap-2">
@@ -118,6 +122,20 @@ export function RequestBuilder({ existing }: { existing?: RequestDetail }) {
         </div>
       </div>
     </>
+  );
+}
+/** Who the document request email goes to: every contact with portal access (contract §13). */
+function EmailRecipients({ clientIds }: { clientIds: string[] }) {
+  const one = clientIds.length === 1 ? clientIds[0]! : null; const [preview, setPreview] = useState(false);
+  const contacts = useApi<Contact[]>(one ? `/clients/${one}/contacts` : null); const to = (Array.isArray(contacts.data) ? contacts.data : []).filter((c) => c.canAccessPortal);
+  const list = to.map((c) => `${c.name} <${c.email}>`).join(', ');
+  return (
+    <div className="mt-4 border-t pt-3">
+      <p className="text-xs text-muted-foreground">Email on sending</p>
+      {!one ? <p className="text-sm">Each client&apos;s contacts with portal access</p> : !contacts.data ? <p className="text-sm text-muted-foreground">Loading contacts…</p> : to.length ? <ul className="text-sm">{to.map((c) => <li key={c.id} className="break-all">{c.name} &lt;{c.email}&gt;</li>)}</ul> : <p className="text-sm text-warning">No contact has portal access, so no email will be sent. The request can still be created.</p>}
+      <Button type="button" size="xs" variant="outline" className="mt-2" onClick={() => setPreview(true)}><Mail />Preview email</Button>
+      <EmailPreviewDialog type="document_request" open={preview} onOpenChange={setPreview} recipients={one ? (list || 'No contact with portal access') : 'Each client’s contacts with portal access'} />
+    </div>
   );
 }
 export function EditRequest({ id }: { id: string }) { const q = useApi<RequestDetail>(`/requests/${id}`); return <Load query={q}>{(r) => <RequestBuilder key={r.id} existing={r} />}</Load>; }

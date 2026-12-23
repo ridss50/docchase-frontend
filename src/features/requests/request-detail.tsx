@@ -1,7 +1,7 @@
 'use client';
 import { OPEN_REQUEST_STATUSES, REJECTION_REASONS, addDays, type RejectionReason } from '@docchase/shared';
 import type { Comment, RequestDetail, RequestItem } from '@docchase/types';
-import { AlertTriangle, Copy, Download, FileText, Link2, Mail, MoreHorizontal, Upload } from 'lucide-react';
+import { AlertTriangle, Bell, Copy, Download, FileText, Link2, Mail, MoreHorizontal, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
@@ -9,7 +9,7 @@ import { toast } from 'sonner';
 import { CommentList, StaffCommentForm } from '@/components/common/comments';
 import { Confirm, type ConfirmProps } from '@/components/common/confirm';
 import { Facts, Meter, PageHeader, Panel } from '@/components/common/page';
-import { Load } from '@/components/common/states';
+import { EmptyState, Load } from '@/components/common/states';
 import { Overdue, StatusBadge, Tag } from '@/components/common/status';
 import { Timeline } from '@/components/common/timeline';
 import { DatePicker } from '@/components/forms/date-picker';
@@ -25,6 +25,10 @@ import { useUrlState } from '@/hooks/use-url-state';
 import { api } from '@/lib/api';
 import { checkFile, saveFile } from '@/lib/files';
 import { ago, bytes, dateTime, formatDate, formatPeriod, label } from '@/lib/format';
+import { ReminderDialog, ResendLinkDialog, useBlockedAddresses } from '@/features/emails/email-actions';
+import type { ReminderHistoryItem } from '@/features/emails/email-api';
+import { EmailHistory } from '@/features/emails/email-history';
+import { EmailOutcome } from '@/features/emails/email-outcome';
 import { PortalPreview } from '@/features/portal/portal-preview';
 
 function Item({ item, request, open }: { item: RequestItem; request: RequestDetail; open: boolean }) {
@@ -48,20 +52,20 @@ function Item({ item, request, open }: { item: RequestItem; request: RequestDeta
 function Access({ request, open }: { request: RequestDetail; open: boolean }) {
   const { can } = useSession(); const [link, setLink] = useState<{ url: string; expiresAt: string } | null>(null); const [confirm, setConfirm] = useState(false);
   const create = useAction((recipientId: string) => api.post<{ url: string; expiresAt: string }>(`/requests/${request.id}/links`, { recipientId }), { onSuccess: setLink });
-  const email = useAction((recipientId: string) => api.post(`/requests/${request.id}/links/email`, { recipientId }), { success: 'A new secure link is on its way' });
+  const [resend, setResend] = useState<RequestDetail['recipients'][number] | null>(null); const blocked = useBlockedAddresses(request.id);
   const revoke = useAction(() => api.post(`/requests/${request.id}/links/revoke`), { success: 'All links are turned off' });
   return (
     <Panel title="Client access" action={open && can('requests.manage') && request.recipients.some((r) => r.activeLinks) && <Button size="xs" variant="ghost" onClick={() => setConfirm(true)}>Revoke links</Button>}>
       {!request.recipients.length && <p className="text-warning">No contact of this client can use the portal.</p>}
-      <ul className="space-y-3">{request.recipients.map((r) => <li key={r.id}><p className="font-medium">{r.name}</p><p className="truncate text-xs text-muted-foreground">{r.email}</p><p className="text-xs text-muted-foreground">{r.activeLinks ? 'Link active' : 'No active link'}{r.lastAccessAt && `, last opened ${ago(r.lastAccessAt)}`}</p>{open && can('requests.manage') && <div className="mt-1.5 flex gap-1.5"><Button size="xs" variant="outline" disabled={create.isPending} onClick={() => create.mutate(r.id)}><Link2 />Get link</Button><Button size="xs" variant="outline" disabled={email.isPending} onClick={() => email.mutate(r.id)}><Mail />Email new link</Button></div>}</li>)}</ul>
+      <ul className="space-y-3">{request.recipients.map((r) => <li key={r.id}><p className="font-medium">{r.name}</p><p className="truncate text-xs text-muted-foreground">{r.email}</p>{blocked.has(r.email.toLowerCase()) && <p className="text-xs text-destructive">Blocked address: emails to it bounced or were marked as spam</p>}<p className="text-xs text-muted-foreground">{r.activeLinks ? 'Link active' : 'No active link'}{r.lastAccessAt && `, last opened ${ago(r.lastAccessAt)}`}</p>{open && can('requests.manage') && <div className="mt-1.5 flex gap-1.5"><Button size="xs" variant="outline" disabled={create.isPending} onClick={() => create.mutate(r.id)}><Link2 />Get link</Button><Button size="xs" variant="outline" onClick={() => setResend(r)}><Mail />Email new link</Button></div>}</li>)}</ul>
       <Dialog open={!!link} onOpenChange={(o) => !o && setLink(null)}><DialogContent><DialogHeader><DialogTitle>Secure link</DialogTitle><DialogDescription>Anyone with this link can open this request until {link && dateTime(link.expiresAt)}. It is shown only once.</DialogDescription></DialogHeader><div className="flex gap-2"><Input readOnly aria-label="Secure link" value={link?.url ?? ''} onFocus={(e) => e.target.select()} /><Button onClick={() => void navigator.clipboard.writeText(link!.url).then(() => toast.success('Link copied'))}><Copy />Copy</Button></div></DialogContent></Dialog>
+      <ResendLinkDialog request={request} recipient={resend} onClose={() => setResend(null)} />
       <Confirm open={confirm} onOpenChange={setConfirm} title="Revoke all links?" description="Every link and open portal session for this request stops working immediately. You can send a new link later." action="Revoke links" destructive onConfirm={() => revoke.mutateAsync()} />
     </Panel>
   );
 }
-interface Reminder { id: string; kind: string; audience: string; offsetDays: number | null; scheduledFor: string; status: string; pendingCount: number | null; note: string | null; processedAt: string | null }
 function Reminders({ request, open }: { request: RequestDetail; open: boolean }) {
-  const query = useApi<Reminder[]>(`/reminders/${request.id}/history`); const { can } = useSession();
+  const query = useApi<ReminderHistoryItem[]>(`/reminders/${request.id}/history`); const { can } = useSession();
   const pause = useAction(() => api.post(`/reminders/${request.id}/${request.remindersPaused ? 'resume' : 'pause'}`), { success: request.remindersPaused ? 'Reminders resumed' : 'Reminders paused' });
   return <Panel title="Reminders" action={open && can('reminders.manage') && <Button size="xs" variant="ghost" onClick={() => pause.mutate()}>{request.remindersPaused ? 'Resume' : 'Pause'}</Button>}>{request.remindersPaused && <p className="mb-2 text-warning">Automatic reminders are paused</p>}<Load query={query}>{(list) => list.length ? <ul className="space-y-2">{list.map((r) => <li key={r.id} className="flex items-start justify-between gap-2"><span><span className="block">{r.kind === 'manual' ? 'Sent by hand' : r.audience === 'accountant' ? 'Escalation to accountant' : offsetLabel(r.offsetDays ?? 0)}</span><span className="text-xs text-muted-foreground">{r.note ?? dateTime(r.processedAt ?? r.scheduledFor)}</span></span><StatusBadge status={r.status} /></li>)}</ul> : <p className="text-muted-foreground">Nothing scheduled</p>}</Load></Panel>;
 }
@@ -73,15 +77,15 @@ function Detail({ r }: { r: RequestDetail }) {
   const { can } = useSession(); const router = useRouter(); const url = useUrlState(); const open = OPEN_REQUEST_STATUSES.includes(r.status); const draft = r.status === 'draft'; const manage = can('requests.manage');
   const comments = useApi<Comment[]>(`/requests/${r.id}/comments`); const [dialog, setDialog] = useState<Omit<ConfirmProps, 'open' | 'onOpenChange'> | null>(null); const [extend, setExtend] = useState<string | null>(null); const [preview, setPreview] = useState(false);
   const post = useAction(({ path, body }: { path: string; body?: object; message: string }) => api.post(`/requests/${r.id}/${path}`, body), { success: (_o, i) => i.message });
-  const remind = useAction(() => api.post<{ pending: number }>(`/reminders/${r.id}/send`), { success: (o) => `Reminder sent for ${o.pending} missing document${o.pending === 1 ? '' : 's'}` });
+  const [remind, setRemind] = useState(false);
   const duplicate = useAction(() => api.post<{ id: string }>(`/requests/${r.id}/duplicate`), { success: 'Draft copy created', onSuccess: (o) => router.push(`/requests/${o.id}`) });
   const act = (path: string, message: string) => (reason: string): Promise<unknown> => post.mutateAsync({ path, message, body: { reason } });
   const hasDocs = r.sections.some((s) => s.items.some((i) => i.documents.length)); const ready = open && r.missingCount === 0 && r.approvedCount === r.requiredTotal;
   return (
     <>
       <PageHeader crumbs={[{ label: 'Document requests', href: '/requests' }, { label: r.clientName, href: `/clients/${r.clientId}` }]} title={r.title} meta={<><StatusBadge status={r.status} />{r.isOverdue && <Overdue />}{r.archivedAt && <Tag>Archived</Tag>}</>} actions={<>
-        {draft && manage && <><Button variant="outline" asChild><Link href={`/requests/${r.id}/edit`}>Edit</Link></Button><Button disabled={post.isPending} onClick={() => post.mutate({ path: 'send', message: 'Request sent' })}>Send to client</Button></>}
-        {open && can('reminders.manage') && r.missingCount > 0 && <Button variant="outline" disabled={remind.isPending} onClick={() => remind.mutate()}>Send reminder</Button>}
+        {draft && manage && <><Button variant="outline" asChild><Link href={`/requests/${r.id}/edit`}>Edit</Link></Button><Button disabled={post.isPending} onClick={() => void post.mutateAsync({ path: 'send', message: 'Request sent to the client' }).then(() => url.set({ emailed: 1 }, true)).catch(() => undefined)}>Send to client</Button></>}
+        {open && can('reminders.manage') && r.missingCount > 0 && <Button variant="outline" onClick={() => setRemind(true)}><Bell />Send reminder</Button>}
         {ready && can('documents.review') && <Button onClick={() => post.mutate({ path: 'complete', message: 'Request completed' })}>Mark complete</Button>}
         {r.status === 'completed' && can('requests.reopen') && <Button variant="outline" onClick={() => setDialog({ title: 'Reopen this request?', description: 'The client can upload again and reminders restart. The reason is recorded in the activity log.', action: 'Reopen', reasonLabel: 'Reason', onConfirm: act('reopen', 'Request reopened') })}>Reopen</Button>}
         {hasDocs && <Button variant="outline" onClick={() => void saveFile(`/requests/${r.id}/download`)}><Download />Download all</Button>}
@@ -92,8 +96,9 @@ function Detail({ r }: { r: RequestDetail }) {
             {!open && <DropdownMenuItem onSelect={() => post.mutate(r.archivedAt ? { path: 'restore', message: 'Request restored' } : { path: 'archive', message: 'Request archived' })}>{r.archivedAt ? 'Restore from archive' : 'Archive'}</DropdownMenuItem>}</>}
         </DropdownMenuContent></DropdownMenu>
       </>} />
-      <Tabs value={url.get('tab') || 'documents'} onValueChange={(tab) => url.set({ tab: tab === 'documents' ? null : tab })}>
-        <TabsList><TabsTrigger value="documents">Documents</TabsTrigger><TabsTrigger value="comments">Comments{comments.data?.length ? ` (${comments.data.length})` : ''}</TabsTrigger><TabsTrigger value="activity">Activity</TabsTrigger></TabsList>
+      {url.get('emailed') && !draft && <EmailOutcome request={r} onDismiss={() => url.set({ emailed: null }, true)} />}
+      <Tabs value={url.get('tab') || 'documents'} onValueChange={(tab) => url.set({ tab: tab === 'documents' ? null : tab, search: null, deliveryStatus: null, type: null, sort: null, order: null, pageSize: null })}>
+        <TabsList><TabsTrigger value="documents">Documents</TabsTrigger><TabsTrigger value="comments">Comments{comments.data?.length ? ` (${comments.data.length})` : ''}</TabsTrigger><TabsTrigger value="emails">Emails</TabsTrigger><TabsTrigger value="activity">Activity</TabsTrigger></TabsList>
         <div className="mt-3 grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div className="min-w-0">
             <TabsContent value="documents" className="space-y-4">
@@ -102,6 +107,7 @@ function Detail({ r }: { r: RequestDetail }) {
               {!r.sections.length && <Panel><p className="py-4 text-center text-muted-foreground">This draft has no documents yet. <Link href={`/requests/${r.id}/edit`} className="font-medium text-link hover:underline">Add some</Link></p></Panel>}
             </TabsContent>
             <TabsContent value="comments"><Panel><Load query={comments}>{(c) => <CommentList comments={c} />}</Load><StaffCommentForm requestId={r.id} /></Panel></TabsContent>
+            <TabsContent value="emails"><h2 className="sr-only">Communication history</h2><p className="mb-3 text-sm text-muted-foreground">Every email about this request, newest first, with its delivery status. Reminder runs are listed under Reminders.</p><EmailHistory scope={{ requestId: r.id }} empty={<EmptyState title={draft ? 'Nothing is emailed until the request is sent' : 'No emails for this request yet'} />} /></TabsContent>
             <TabsContent value="activity"><Panel><Timeline requestId={r.id} /></Panel></TabsContent>
           </div>
           <aside className="space-y-4">
@@ -111,6 +117,7 @@ function Detail({ r }: { r: RequestDetail }) {
         </div>
       </Tabs>
       {dialog && <Confirm open onOpenChange={(o) => !o && setDialog(null)} {...dialog} />}
+      <ReminderDialog requestId={r.id} open={remind} onOpenChange={setRemind} />
       <Dialog open={extend !== null} onOpenChange={(o) => !o && setExtend(null)}><DialogContent><DialogHeader><DialogTitle>Change deadline</DialogTitle><DialogDescription>Upcoming reminders move with the new date.</DialogDescription></DialogHeader><DatePicker value={extend} onChange={setExtend} aria-label="New due date" /><DialogFooter><Button onClick={() => void post.mutateAsync({ path: 'extend', body: { dueDate: extend }, message: 'Deadline changed' }).then(() => setExtend(null)).catch(() => undefined)}>Save deadline</Button></DialogFooter></DialogContent></Dialog>
       <Dialog open={preview} onOpenChange={setPreview}><DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"><DialogHeader><DialogTitle>What the client sees</DialogTitle><DialogDescription>Internal notes never appear in the portal.</DialogDescription></DialogHeader><PortalPreview {...r} /></DialogContent></Dialog>
     </>
